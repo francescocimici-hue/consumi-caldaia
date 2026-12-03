@@ -1,5 +1,3 @@
-// Calcoli puri sui dati: nessuna dipendenza da React o da Supabase, cosi' si possono provare da soli.
-
 export const MONTHS = ['gen', 'feb', 'mar', 'apr', 'mag', 'giu', 'lug', 'ago', 'set', 'ott', 'nov', 'dic'];
 export const MONTHS_LONG = ['gennaio', 'febbraio', 'marzo', 'aprile', 'maggio', 'giugno', 'luglio', 'agosto', 'settembre', 'ottobre', 'novembre', 'dicembre'];
 
@@ -196,4 +194,65 @@ export function pelletSummary(records) {
     o.lastPrice = Number(r.price_per_bag);
   }
   return Object.values(m).sort((a, b) => b.bags - a.bags);
+}
+
+
+/** Stagione di riscaldamento: dal 1 ottobre al 30 aprile.
+ * Restituisce gli anni di inizio delle stagioni presenti nei carichi e, se pertinente, quella corrente.
+ */
+export function heatingSeasonYears(records, todayISO) {
+  const years = new Set();
+  for (const r of records) {
+    const month = monthOf(r.date) + 1;
+    if (month >= 10) years.add(yearOf(r.date));
+    else if (month <= 4) years.add(yearOf(r.date) - 1);
+  }
+  const currentMonth = monthOf(todayISO) + 1;
+  if (currentMonth >= 10) years.add(yearOf(todayISO));
+  else if (currentMonth <= 4) years.add(yearOf(todayISO) - 1);
+  return [...years].sort((a, b) => a - b);
+}
+
+/** Riepilogo della stagione selezionata, considerando solo i carichi tra ottobre e aprile. */
+export function heatingSeasonSummary(records, startYear, todayISO) {
+  const from = `${startYear}-10-01`;
+  const seasonEnd = `${startYear + 1}-04-30`;
+  const isCurrent = todayISO >= from && todayISO <= seasonEnd;
+  const to = todayISO < seasonEnd && todayISO >= from ? todayISO : seasonEnd;
+  const months = [
+    { year: startYear, month: 9, label: MONTHS_LONG[9] },
+    { year: startYear, month: 10, label: MONTHS_LONG[10] },
+    { year: startYear, month: 11, label: MONTHS_LONG[11] },
+    { year: startYear + 1, month: 0, label: MONTHS_LONG[0] },
+    { year: startYear + 1, month: 1, label: MONTHS_LONG[1] },
+    { year: startYear + 1, month: 2, label: MONTHS_LONG[2] },
+    { year: startYear + 1, month: 3, label: MONTHS_LONG[3] },
+  ].map(m => ({ ...m, bags: 0, spend: 0 }));
+
+  const included = records.filter(r => r.date >= from && r.date <= to);
+  for (const r of included) {
+    const month = months.find(m => m.year === yearOf(r.date) && m.month === monthOf(r.date));
+    if (!month) continue;
+    month.bags += Number(r.bags);
+    month.spend += spend(r);
+  }
+  const bags = months.reduce((sum, m) => sum + m.bags, 0);
+  const totalSpend = months.reduce((sum, m) => sum + m.spend, 0);
+  const lastRecordDate = included.reduce((last, r) => (!last || r.date > last ? r.date : last), null);
+  const firstAvailableDate = records.reduce((first, r) => (!first || r.date < first ? r.date : first), null);
+  return {
+    startYear,
+    label: `${startYear}-${String(startYear + 1).slice(2)}`,
+    from,
+    to,
+    isCurrent,
+    complete: todayISO > seasonEnd,
+    months,
+    bags,
+    spend: totalSpend,
+    averagePrice: bags ? totalSpend / bags : 0,
+    lastRecordDate,
+    historyStartsAfterSeasonStart: Boolean(firstAvailableDate && firstAvailableDate > from && firstAvailableDate <= to),
+    firstAvailableDate,
+  };
 }
