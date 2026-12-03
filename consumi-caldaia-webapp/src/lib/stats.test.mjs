@@ -83,3 +83,24 @@ test('ultimo prezzo per tipo', () => {
   assert.equal(s.lastPrice(records, 'mammut'), 5.8);
   assert.equal(s.lastPrice(records, 'inesistente'), '');
 });
+
+
+test('stagioni di riscaldamento e riepilogo selezionato', () => {
+  const years = s.heatingSeasonYears(records, '2026-12-02');
+  assert.deepEqual(years, [2023, 2024, 2025, 2026]);
+
+  const current = s.heatingSeasonSummary(records, 2026, '2026-12-02');
+  assert.equal(current.label, '2026-27');
+  assert.equal(current.isCurrent, true);
+  assert.equal(current.from, '2026-10-01');
+  assert.equal(current.to, '2026-12-02');
+  assert.equal(current.bags, 10);
+  assert.equal(current.months.length, 7);
+  assert.equal(current.months[0].bags, 7); // ottobre 2026
+  assert.equal(current.months[1].bags, 3); // novembre 2026
+
+  const previous = s.heatingSeasonSummary(records, 2025, '2026-12-02');
+  assert.equal(previous.isCurrent, false);
+  assert.equal(previous.to, '2026-04-30');
+  assert.equal(previous.complete, true);
+});
