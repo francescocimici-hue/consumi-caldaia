@@ -29,6 +29,13 @@ const writeLocal = (key, value) => {
 };
 const prefersDark = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches;
 
+// La stagione di riscaldamento va dal 1 ottobre al 30 aprile.
+function heatingSeasonStartYear(date) {
+  const year = Number(date.slice(0, 4));
+  const month = Number(date.slice(5, 7));
+  return month >= 10 ? year : year - 1;
+}
+
 export default function App() {
   const [view, setView] = useState('panoramica');
   const [data, setData] = useState(EMPTY);
@@ -171,6 +178,21 @@ export default function App() {
     return true;
   }
 
+  async function addHeatingEvent(kind) {
+    const description = kind === 'on' ? 'Accesi i termosifoni' : 'Spenti i termosifoni';
+    const seasonYear = heatingSeasonStartYear(todayISO);
+    const duplicate = dataRef.current.events.some(event =>
+      event.description === description && heatingSeasonStartYear(event.date) === seasonYear
+    );
+    if (duplicate) {
+      setNotice(`La ${kind === 'on' ? 'accensione' : 'spegnimento'} dei termosifoni per la stagione ${seasonYear}-${seasonYear + 1} è già registrata.`);
+      return false;
+    }
+    const row = { id: newId(), date: todayISO, description };
+    if (cloud) row.owner_id = user.id;
+    return mutate('events', 'upsert', row, `${kind === 'on' ? 'Accensione' : 'Spegnimento'} dei termosifoni registrato.`);
+  }
+
   async function addRecord(row) {
     if (!row.date || row.bags < 1 || row.price_per_bag <= 0 || !row.pellet_type) {
       setNotice('Controlla data, quantità, tipo pellet e prezzo.');
@@ -280,7 +302,7 @@ export default function App() {
         {view === 'panoramica' && !data.records.length && <Vuoto onGo={setView} />}
         {view === 'analisi' && !data.records.length && <Vuoto onGo={setView} />}
         {view === 'panoramica' && data.records.length > 0 && <Panoramica records={data.records} temps={data.temps} purchases={data.purchases} todayISO={todayISO} onGo={setView} />}
-        {view === 'registro' && <Registro records={data.records} events={data.events} onAdd={addRecord} onRemove={removeRecord} todayISO={todayISO} />}
+        {view === 'registro' && <Registro records={data.records} events={data.events} onAdd={addRecord} onRemove={removeRecord} onHeatingEvent={addHeatingEvent} todayISO={todayISO} />}
         {view === 'analisi' && data.records.length > 0 && (
           <>
             <Analisi records={data.records} temps={data.temps} todayISO={todayISO} />
