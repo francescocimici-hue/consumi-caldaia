@@ -29,13 +29,6 @@ const writeLocal = (key, value) => {
 };
 const prefersDark = () => typeof window !== 'undefined' && window.matchMedia?.('(prefers-color-scheme: dark)').matches;
 
-// La stagione di riscaldamento va dal 1 ottobre al 30 aprile.
-function heatingSeasonStartYear(date) {
-  const year = Number(date.slice(0, 4));
-  const month = Number(date.slice(5, 7));
-  return month >= 10 ? year : year - 1;
-}
-
 export default function App() {
   const [view, setView] = useState('panoramica');
   const [data, setData] = useState(EMPTY);
@@ -178,21 +171,6 @@ export default function App() {
     return true;
   }
 
-  async function addHeatingEvent(kind) {
-    const description = kind === 'on' ? 'Accesi i termosifoni' : 'Spenti i termosifoni';
-    const seasonYear = heatingSeasonStartYear(todayISO);
-    const duplicate = dataRef.current.events.some(event =>
-      event.description === description && heatingSeasonStartYear(event.date) === seasonYear
-    );
-    if (duplicate) {
-      setNotice(`La ${kind === 'on' ? 'accensione' : 'spegnimento'} dei termosifoni per la stagione ${seasonYear}-${seasonYear + 1} è già registrata.`);
-      return false;
-    }
-    const row = { id: newId(), date: todayISO, description };
-    if (cloud) row.owner_id = user.id;
-    return mutate('events', 'upsert', row, `${kind === 'on' ? 'Accensione' : 'Spegnimento'} dei termosifoni registrato.`);
-  }
-
   async function addRecord(row) {
     if (!row.date || row.bags < 1 || row.price_per_bag <= 0 || !row.pellet_type) {
       setNotice('Controlla data, quantità, tipo pellet e prezzo.');
@@ -207,6 +185,34 @@ export default function App() {
       await mutate('events', 'upsert', ev, 'Registrazione salvata.');
     }
     return ok;
+  }
+  async function addHeatingEvent(kind, date) {
+    const descriptions = { on: 'Accesi i termosifoni', off: 'Spenti i termosifoni' };
+    const description = descriptions[kind];
+    if (!description || !date) {
+      setNotice('Seleziona una data valida.');
+      return false;
+    }
+    const month = Number(date.slice(5, 7));
+    if (![10, 11, 12, 1, 2, 3, 4].includes(month)) {
+      setNotice('La data deve appartenere alla stagione di riscaldamento (ottobre-aprile).');
+      return false;
+    }
+    const seasonStart = month >= 10 ? Number(date.slice(0, 4)) : Number(date.slice(0, 4)) - 1;
+    const duplicate = dataRef.current.events.some(event => {
+      if (String(event.description || '').trim().toLowerCase() !== description.toLowerCase() || !event.date) return false;
+      const eventMonth = Number(event.date.slice(5, 7));
+      if (![10, 11, 12, 1, 2, 3, 4].includes(eventMonth)) return false;
+      const eventSeason = eventMonth >= 10 ? Number(event.date.slice(0, 4)) : Number(event.date.slice(0, 4)) - 1;
+      return eventSeason === seasonStart;
+    });
+    if (duplicate) {
+      setNotice(`Hai già registrato ${kind === 'on' ? "l'accensione" : "lo spegnimento"} per la stagione ${seasonStart}/${seasonStart + 1}.`);
+      return false;
+    }
+    const row = { id: newId(), date, description };
+    if (cloud) row.owner_id = user.id;
+    return mutate('events', 'upsert', row, `${description} registrati.`);
   }
   const removeRecord = id => mutate('records', 'delete', { id }, 'Registrazione eliminata.');
   async function addPurchase(row) {
@@ -302,7 +308,7 @@ export default function App() {
         {view === 'panoramica' && !data.records.length && <Vuoto onGo={setView} />}
         {view === 'analisi' && !data.records.length && <Vuoto onGo={setView} />}
         {view === 'panoramica' && data.records.length > 0 && <Panoramica records={data.records} temps={data.temps} purchases={data.purchases} todayISO={todayISO} onGo={setView} />}
-        {view === 'registro' && <Registro records={data.records} events={data.events} onAdd={addRecord} onRemove={removeRecord} onHeatingEvent={addHeatingEvent} todayISO={todayISO} />}
+        {view === 'registro' && <Registro records={data.records} events={data.events} onAdd={addRecord} onAddHeatingEvent={addHeatingEvent} onRemove={removeRecord} todayISO={todayISO} />}
         {view === 'analisi' && data.records.length > 0 && (
           <>
             <Analisi records={data.records} temps={data.temps} todayISO={todayISO} />
