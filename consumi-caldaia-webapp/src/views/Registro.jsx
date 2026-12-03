@@ -1,17 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { Trash2, Minus, Plus, Flame, Power, PowerOff } from 'lucide-react';
+import { Trash2, Minus, Plus, Flame, PowerOff } from 'lucide-react';
 import { Field } from '../components/ui.jsx';
 import { yearsOf, lastPrice, progressives, spend } from '../lib/stats.js';
 import { fmt, euro, dateFmt } from '../lib/format.js';
 
 const PAGE = 15;
 
-function seasonStartYear(date) {
+function heatingSeasonStart(date) {
+  if (!date) return null;
   const year = Number(date.slice(0, 4));
-  return Number(date.slice(5, 7)) >= 10 ? year : year - 1;
+  const month = Number(date.slice(5, 7));
+  if (![10, 11, 12, 1, 2, 3, 4].includes(month)) return null;
+  return month >= 10 ? year : year - 1;
 }
 
-export default function Registro({ records, events, onAdd, onRemove, onHeatingEvent, todayISO }) {
+export default function Registro({ records, events, onAdd, onAddHeatingEvent, onRemove, todayISO }) {
   const pelletTypes = useMemo(() => [...new Set(records.map(r => r.pellet_type))].sort(), [records]);
   const years = useMemo(() => yearsOf(records), [records]);
   const prog = useMemo(() => progressives(records), [records]);
@@ -25,8 +28,26 @@ export default function Registro({ records, events, onAdd, onRemove, onHeatingEv
   const [filterType, setFilterType] = useState('all');
   const [shown, setShown] = useState(PAGE);
   const [armed, setArmed] = useState(null);
+  const [heatingDate, setHeatingDate] = useState(todayISO);
+  const [heatingBusy, setHeatingBusy] = useState(false);
+  const seasonStart = heatingSeasonStart(heatingDate);
+  const seasonEvents = seasonStart === null ? [] : events.filter(event => {
+    const eventSeason = heatingSeasonStart(event.date);
+    return eventSeason === seasonStart;
+  });
+  const hasHeatingOn = seasonEvents.some(event => event.description === 'Accesi i termosifoni');
+  const hasHeatingOff = seasonEvents.some(event => event.description === 'Spenti i termosifoni');
 
   const set = patch => setForm(f => ({ ...f, ...patch }));
+  async function registerHeating(kind) {
+    if (!onAddHeatingEvent || heatingBusy) return;
+    setHeatingBusy(true);
+    try {
+      const ok = await onAddHeatingEvent(kind, heatingDate);
+    } finally {
+      setHeatingBusy(false);
+    }
+  }
   function changeType(value) {
     // Se il pellet e' gia' noto, compila il prezzo con l'ultimo usato.
     const known = lastPrice(records, value.trim().toLowerCase());
@@ -38,10 +59,6 @@ export default function Registro({ records, events, onAdd, onRemove, onHeatingEv
     .filter(r => (filterYear === 'all' || r.date.startsWith(filterYear)) && (filterType === 'all' || r.pellet_type === filterType))
     .sort((a, b) => (b.date + (b.time || '')).localeCompare(a.date + (a.time || ''))), [records, filterYear, filterType]);
   const filteredBags = filtered.reduce((s, r) => s + Number(r.bags), 0);
-  const seasonYear = seasonStartYear(todayISO);
-  const seasonEvents = events.filter(e => seasonStartYear(e.date) === seasonYear);
-  const heatingOn = seasonEvents.find(e => e.description === 'Accesi i termosifoni');
-  const heatingOff = seasonEvents.find(e => e.description === 'Spenti i termosifoni');
   const filteredSpend = filtered.reduce((s, r) => s + spend(r), 0);
 
   async function submit(e) {
@@ -64,34 +81,6 @@ export default function Registro({ records, events, onAdd, onRemove, onHeatingEv
 
   return (
     <section className="stack">
-      <div className="panel">
-        <div className="panel-head">
-          <div>
-            <h3>Riscaldamento · Stagione {seasonYear}/{seasonYear + 1}</h3>
-            <p>Registra una sola accensione e uno spegnimento per stagione. La data viene presa automaticamente da oggi.</p>
-          </div>
-          <Flame size={22} aria-hidden="true" />
-        </div>
-        <div className="form-grid">
-          <div className="kpi" style={{ gap: 8 }}>
-            <span>Accensione</span>
-            <b>{heatingOn ? dateFmt(heatingOn.date) : 'Non ancora registrata'}</b>
-            <button type="button" className="primary" disabled={Boolean(heatingOn)} onClick={() => onHeatingEvent('on')}>
-              <Power size={16} aria-hidden="true" /> {heatingOn ? 'Accensione registrata' : 'Registra accensione'}
-            </button>
-          </div>
-          <div className="kpi" style={{ gap: 8 }}>
-            <span>Spegnimento</span>
-            <b>{heatingOff ? dateFmt(heatingOff.date) : 'Non ancora registrato'}</b>
-            <button type="button" className="primary" disabled={!heatingOn || Boolean(heatingOff)} onClick={() => onHeatingEvent('off')}>
-              <PowerOff size={16} aria-hidden="true" /> {heatingOff ? 'Spegnimento registrato' : 'Registra spegnimento'}
-            </button>
-          </div>
-        </div>
-        {!heatingOn && <p className="note">Prima registra l'accensione; lo spegnimento si abiliterà successivamente.</p>}
-        {heatingOff && <p className="note">Le date di questa stagione sono entrambe registrate.</p>}
-      </div>
-
       <form className="panel" onSubmit={submit}>
         <div className="panel-head"><div><h3>Nuova registrazione</h3><p>Il prezzo si compila con l'ultimo usato per quel pellet.</p></div></div>
         <div className="form-grid">
@@ -113,6 +102,30 @@ export default function Registro({ records, events, onAdd, onRemove, onHeatingEv
         </div>
         <div className="form-bottom"><span>Spesa di questa registrazione <b>{euro(total)}</b></span><button className="primary" type="submit">Salva registrazione</button></div>
       </form>
+
+      <div className="panel">
+        <div className="panel-head">
+          <div><h3>Accensione e spegnimento termosifoni</h3><p>Registra il giorno effettivo. Puoi scegliere anche una data passata.</p></div>
+        </div>
+        <div className="form-grid">
+          <Field label="Data effettiva"><input type="date" value={heatingDate} onChange={e => setHeatingDate(e.target.value)} required /></Field>
+          <div className="field">
+            <label>Stagione selezionata</label>
+            <div>{seasonStart === null ? 'Scegli una data da ottobre ad aprile' : `${seasonStart}/${seasonStart + 1}`}</div>
+          </div>
+        </div>
+        <div className="form-bottom">
+          <span>
+            {seasonStart === null
+              ? 'Le date sono valide da ottobre ad aprile.'
+              : `Accensione: ${hasHeatingOn ? 'già registrata' : 'non registrata'} · Spegnimento: ${hasHeatingOff ? 'già registrato' : 'non registrato'}`}
+          </span>
+          <div className="actions">
+            <button type="button" className="primary" disabled={seasonStart === null || hasHeatingOn || heatingBusy} onClick={() => registerHeating('on')}><Flame size={16}/> {hasHeatingOn ? 'Accensione registrata' : 'Registra accensione'}</button>
+            <button type="button" className="primary" disabled={seasonStart === null || hasHeatingOff || heatingBusy} onClick={() => registerHeating('off')}><PowerOff size={16}/> {hasHeatingOff ? 'Spegnimento registrato' : 'Registra spegnimento'}</button>
+          </div>
+        </div>
+      </div>
 
       <div className="panel">
         <div className="panel-head">
